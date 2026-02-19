@@ -10,17 +10,28 @@ metadata:
 spec:
   containers:
   - name: app
-    # Image avec outils de debug (nsenter, mount, fdisk...)
     image: ubuntu:22.04
     command: ["sleep", "3600"]
     securityContext:
-      # ⚠️ privileged=true donne accès à TOUS les devices et syscalls
       privileged: true
     volumeMounts:
+    # Monter directement le filesystem hôte (fonctionne avec tous les drivers)
+    - name: host-root
+      mountPath: /mnt/host
+      readOnly: false
     - name: host-proc
       mountPath: /proc-host
       readOnly: false
+    - name: host-etc
+      mountPath: /mnt/host-etc
+      readOnly: false
   volumes:
+  - name: host-root
+    hostPath:
+      path: /        # Racine du node hôte directement
   - name: host-proc
     hostPath:
       path: /proc
+  - name: host-etc
+    hostPath:
+      path: /etc
