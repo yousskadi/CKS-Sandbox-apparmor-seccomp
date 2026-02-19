@@ -1,0 +1,162 @@
+---
+# RuntimeClass pour gVisor
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc        # Nom du handler configuré dans containerd
+scheduling:
+  nodeSelector:
+    sandbox: gvisor   # Seulement sur les nodes avec runsc installé
+---
+# Pod standard pour comparaison
+apiVersion: v1
+kind: Pod
+metadata:
+  name: normal-pod
+  labels:
+    lab: "04"
+    runtime: runc
+spec:
+  containers:
+  - name: app
+    image: busybox:1.36
+    command: ["sleep", "3600"]
+---
+# Pod avec gVisor
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gvisor-pod
+  labels:
+    lab: "04"
+    runtime: gvisor
+spec:
+  runtimeClassName: gvisor      # ← La clé : utiliser gVisor
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+  - name: app
+    image: busybox:1.36
+    command: ["sleep", "3600"]
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+    resources:
+      limits:
+        cpu: "200m"
+        memory: "128Mi"
+      requests:
+        cpu: "100m"
+        memory: "64Mi"
+---
+# Pods de benchmark I/O
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gvisor-bench
+  labels:
+    lab: "04"
+    type: benchmark
+spec:
+  runtimeClassName: gvisor
+  containers:
+  - name: bench
+    image: busybox:1.36
+    command: ["sleep", "3600"]
+    resources:
+      limits:
+        cpu: "500m"
+        memory: "256Mi"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: normal-bench
+  labels:
+    lab: "04"
+    type: benchmark
+spec:
+  containers:
+  - name: bench
+    image: busybox:1.36
+    command: ["sleep", "3600"]
+    resources:
+      limits:
+        cpu: "500m"
+        memory: "256Mi"
+---
+# Déploiement production-like avec gVisor
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secure-api
+  labels:
+    lab: "04"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: secure-api
+  template:
+    metadata:
+      labels:
+        app: secure-api
+    spec:
+      runtimeClassName: gvisor        # gVisor pour isolation maximale
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: api
+        image: nginx:1.25-alpine
+        ports:
+        - containerPort: 8080
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          limits:
+            cpu: "500m"
+            memory: "256Mi"
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: run
+          mountPath: /var/run
+        - name: cache
+          mountPath: /var/cache/nginx
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: run
+        emptyDir: {}
+      - name: cache
+        emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: secure-api
+  labels:
+    lab: "04"
+spec:
+  selector:
+    app: secure-api
+  ports:
+  - port: 80
+    targetPort: 8080

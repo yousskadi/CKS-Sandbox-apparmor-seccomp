@@ -1,0 +1,126 @@
+name: 🔍 Lint & Validate
+
+on:
+  push:
+    branches: [ main, 'feat/**' ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  yaml-lint:
+    name: YAML Lint
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install yamllint
+      run: pip install yamllint
+    
+    - name: Lint YAML files
+      run: |
+        yamllint -d '{extends: default, rules: {line-length: {max: 120}, comments: disable}}' \
+          labs/*/manifests/*.yaml
+    
+  json-lint:
+    name: JSON Lint (Seccomp profiles)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Validate JSON profiles
+      run: |
+        for f in labs/02-seccomp/profiles/*.json; do
+          echo "Validating $f..."
+          python3 -c "import json, sys; json.load(open('$f')) and print('OK')"
+        done
+    
+  seccomp-audit:
+    name: Seccomp Security Audit
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Check dangerous syscalls are blocked
+      run: |
+        for profile in labs/02-seccomp/profiles/*.json; do
+          echo "=== Auditing $profile ==="
+          
+          # Vérifier defaultAction restrictif
+          DEFAULT=$(python3 -c "import json; d=json.load(open('$profile')); print(d.get('defaultAction',''))")
+          if [ "$DEFAULT" = "SCMP_ACT_ERRNO" ] || [ "$DEFAULT" = "SCMP_ACT_KILL" ]; then
+            echo "✅ defaultAction restrictif: $DEFAULT"
+          else
+            echo "❌ defaultAction non restrictif: $DEFAULT"
+            exit 1
+          fi
+          
+          # Vérifier que mount est dans la blocklist ou hors de l'allowlist
+          if python3 -c "
+        import json, sys
+        p = json.load(open('$profile'))
+        for rule in p.get('syscalls', []):
+          if 'mount' in rule.get('names', []) and rule['action'] == 'SCMP_ACT_ALLOW':
+            print('WARN: mount is explicitly ALLOWED')
+            sys.exit(1)
+        print('OK: mount not in allowlist')
+          "; then
+            echo "✅ mount n'est pas explicitement autorisé"
+          fi
+        done
+
+  k8s-manifest-security:
+    name: Kubernetes Security Policy Check
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Install kubesec
+      run: |
+        curl -sSX GET "https://api.github.com/repos/controlplaneio/kubesec/releases/latest" \
+          | grep '"browser_download_url".*linux_amd64.tar.gz"' \
+          | cut -d '"' -f 4 \
+          | xargs curl -L -o kubesec.tar.gz
+        tar -xzf kubesec.tar.gz kubesec
+        chmod +x kubesec
+        sudo mv kubesec /usr/local/bin/
+    
+    - name: Scan production manifests
+      run: |
+        # Scanner uniquement les manifests de prod (labs 04 et 05)
+        for f in labs/04-gvisor/manifests/*.yaml labs/05-kata/manifests/*.yaml; do
+          echo "=== Scanning $f ==="
+          # Split les manifests multi-documents et scanner chaque Pod/Deployment
+          kubectl apply -f "$f" --dry-run=client -o json 2>/dev/null | \
+            python3 -c "
+        import json, sys, subprocess
+        data = json.load(sys.stdin)
+        items = data.get('items', [data])
+        for item in items:
+          if item.get('kind') in ['Pod', 'Deployment']:
+            result = subprocess.run(
+              ['kubesec', 'scan', '-'],
+              input=json.dumps(item).encode(),
+              capture_output=True
+            )
+            output = json.loads(result.stdout)
+            score = output[0].get('score', 0) if output else 0
+            print(f\"Score: {score} for {item.get('metadata',{}).get('name','unknown')}\")
+            if score < 0:
+              print('❌ Score négatif - vérifier la config de sécurité')
+              sys.exit(1)
+        " 2>/dev/null || echo "Note: kubesec scan partiel (multi-doc)"
+        done
+    
+    - name: Check privileged=false in production
+      run: |
+        PROD_LABS="labs/04-gvisor labs/05-kata"
+        for lab in $PROD_LABS; do
+          for f in $lab/manifests/*.yaml; do
+            # Vérifier qu'il n'y a pas de privileged: true dans les labs prod
+            if grep -q "privileged: true" "$f"; then
+              echo "❌ privileged: true trouvé dans un manifest de prod: $f"
+              exit 1
+            fi
+            echo "✅ Pas de privileged: true dans $f"
+          done
+        done

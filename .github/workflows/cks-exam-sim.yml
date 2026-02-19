@@ -1,0 +1,145 @@
+name: 🎓 CKS Exam Simulation
+
+on:
+  push:
+    branches: [ exam-sim ]
+  workflow_dispatch:
+    inputs:
+      time_limit:
+        description: 'Time limit in minutes (default: 30)'
+        required: false
+        default: '30'
+
+jobs:
+  exam-simulation:
+    name: CKS Sandboxing Questions
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: exam-sim
+    
+    - name: Install tools
+      run: |
+        curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+        chmod +x kubectl && sudo mv kubectl /usr/local/bin/kubectl
+        curl -Lo kind https://kind.sigs.k8s.io/dl/v0.22.0/kind-linux-amd64
+        chmod +x kind && sudo mv kind /usr/local/bin/kind
+    
+    - name: Create exam cluster
+      run: |
+        kind create cluster --name cks-exam --wait 120s
+    
+    - name: ⏱️ QUESTION 1 — Seccomp RuntimeDefault
+      run: |
+        echo "================================================"
+        echo "QUESTION 1: Appliquer seccomp RuntimeDefault"
+        echo "================================================"
+        echo "Tâche: Modifier le pod 'prod-api' dans le namespace 'default'"
+        echo "pour utiliser le profil seccomp RuntimeDefault."
+        echo ""
+        echo "Solution attendue dans: solutions/q1-seccomp.yaml"
+        echo "================================================"
+        
+        # Créer le pod initial sans seccomp (état initial de l'examen)
+        kubectl apply -f - <<EOF
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: prod-api
+          namespace: default
+        spec:
+          containers:
+          - name: api
+            image: nginx:1.25-alpine
+            # ← Candidat doit ajouter seccompProfile ici
+        EOF
+        
+        # Vérifier la solution du candidat
+        if [ -f "solutions/q1-seccomp.yaml" ]; then
+          kubectl apply -f solutions/q1-seccomp.yaml --dry-run=server
+          SECCOMP=$(kubectl get pod prod-api -o jsonpath='{.spec.securityContext.seccompProfile.type}' 2>/dev/null || \
+                    kubectl apply -f solutions/q1-seccomp.yaml --dry-run=client -o jsonpath='{.spec.securityContext.seccompProfile.type}' 2>/dev/null)
+          if [ "$SECCOMP" = "RuntimeDefault" ]; then
+            echo "✅ Q1 RÉUSSIE: seccompProfile.type=RuntimeDefault"
+          else
+            echo "❌ Q1 ÉCHOUÉE: seccompProfile manquant ou incorrect"
+          fi
+        else
+          echo "⚠️  Solution Q1 non soumise (solutions/q1-seccomp.yaml manquant)"
+        fi
+    
+    - name: ⏱️ QUESTION 2 — RuntimeClass gVisor
+      run: |
+        echo "================================================"
+        echo "QUESTION 2: Créer une RuntimeClass et l'utiliser"
+        echo "================================================"
+        echo "Tâche: "
+        echo "1. Créer une RuntimeClass nommée 'sandbox' avec handler 'runsc'"
+        echo "2. Créer un pod 'isolated-app' qui utilise cette RuntimeClass"
+        echo ""
+        echo "Solutions: solutions/q2-runtimeclass.yaml, solutions/q2-pod.yaml"
+        echo "================================================"
+        
+        if [ -f "solutions/q2-runtimeclass.yaml" ]; then
+          # Vérifier RuntimeClass
+          RC_NAME=$(grep "name:" solutions/q2-runtimeclass.yaml | head -1 | awk '{print $2}')
+          RC_HANDLER=$(grep "handler:" solutions/q2-runtimeclass.yaml | awk '{print $2}')
+          
+          if [ "$RC_NAME" = "sandbox" ] && [ "$RC_HANDLER" = "runsc" ]; then
+            echo "✅ Q2 RÉUSSIE: RuntimeClass 'sandbox' avec handler 'runsc'"
+          else
+            echo "❌ Q2 ÉCHOUÉE: name=$RC_NAME, handler=$RC_HANDLER (attendu: sandbox/runsc)"
+          fi
+        else
+          echo "⚠️  Solution Q2 non soumise"
+        fi
+        
+        if [ -f "solutions/q2-pod.yaml" ]; then
+          RUNTIME=$(grep "runtimeClassName:" solutions/q2-pod.yaml | awk '{print $2}')
+          if [ "$RUNTIME" = "sandbox" ]; then
+            echo "✅ Q2-Pod: runtimeClassName=sandbox"
+          else
+            echo "❌ Q2-Pod: runtimeClassName=$RUNTIME (attendu: sandbox)"
+          fi
+        fi
+    
+    - name: ⏱️ QUESTION 3 — AppArmor annotation
+      run: |
+        echo "================================================"
+        echo "QUESTION 3: Appliquer un profil AppArmor"
+        echo "================================================"
+        echo "Tâche: Annoter le pod 'web-server' pour utiliser le profil"
+        echo "AppArmor 'runtime/default' sur le container 'nginx'"
+        echo ""
+        echo "Solution: solutions/q3-apparmor.yaml"
+        echo "================================================"
+        
+        if [ -f "solutions/q3-apparmor.yaml" ]; then
+          # Vérifier l'annotation AppArmor
+          if grep -q "container.apparmor.security.beta.kubernetes.io/nginx" solutions/q3-apparmor.yaml || \
+             grep -q "appArmorProfile" solutions/q3-apparmor.yaml; then
+            echo "✅ Q3 RÉUSSIE: Annotation/spec AppArmor présente"
+          else
+            echo "❌ Q3 ÉCHOUÉE: AppArmor non configuré"
+          fi
+        else
+          echo "⚠️  Solution Q3 non soumise"
+        fi
+    
+    - name: 📊 Score final
+      run: |
+        echo ""
+        echo "================================================"
+        echo " RÉSUMÉ EXAMEN CKS — Sandboxing"
+        echo "================================================"
+        echo " Vérifiez les résultats ci-dessus"
+        echo " Branches: exam-sim"
+        echo " Solutions dans: solutions/"
+        echo "================================================"
+    
+    - name: Cleanup
+      if: always()
+      run: kind delete cluster --name cks-exam

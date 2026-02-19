@@ -1,0 +1,88 @@
+---
+# 01 - Sans AppArmor
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-apparmor-pod
+  labels:
+    lab: "03"
+spec:
+  containers:
+  - name: nginx
+    image: nginx:1.25-alpine
+---
+# 02 - Avec profil AppArmor (ancienne méthode annotation)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: apparmor-pod
+  labels:
+    lab: "03"
+  annotations:
+    # Ancienne méthode pour K8s < 1.30
+    container.apparmor.security.beta.kubernetes.io/nginx: localhost/k8s-nginx-sandbox
+spec:
+  containers:
+  - name: nginx
+    image: nginx:1.25-alpine
+---
+# 03 - AppArmor K8s 1.30+ (SecurityContext natif)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: apparmor-new-pod
+  labels:
+    lab: "03"
+spec:
+  containers:
+  - name: nginx
+    image: nginx:1.25-alpine
+    securityContext:
+      appArmorProfile:              # GA depuis K8s 1.30
+        type: Localhost
+        localhostProfile: k8s-nginx-sandbox
+---
+# 04 - Combinaison AppArmor + Seccomp + SecurityContext
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fully-sandboxed-nginx
+  labels:
+    lab: "03"
+  annotations:
+    description: "Defense in depth: seccomp + apparmor + securityContext"
+spec:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault           # Layer 1: Seccomp
+    runAsNonRoot: true
+    runAsUser: 101                   # nginx user
+    runAsGroup: 101
+  containers:
+  - name: nginx
+    image: nginx:1.25-alpine
+    securityContext:
+      appArmorProfile:              # Layer 2: AppArmor
+        type: Localhost
+        localhostProfile: k8s-nginx-sandbox
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+        add: ["NET_BIND_SERVICE"]   # Seulement ce qui est nécessaire
+    volumeMounts:
+    - name: tmp
+      mountPath: /tmp
+    - name: run
+      mountPath: /var/run
+    - name: cache
+      mountPath: /var/cache/nginx
+    ports:
+    - containerPort: 8080
+  volumes:
+  - name: tmp
+    emptyDir: {}
+  - name: run
+    emptyDir: {}
+  - name: cache
+    emptyDir: {}

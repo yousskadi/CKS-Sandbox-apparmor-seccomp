@@ -1,0 +1,79 @@
+#include <tunables/global>
+
+profile k8s-nginx-sandbox flags=(attach_disconnected,mediate_deleted) {
+
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+
+  # Réseau
+  network inet tcp,
+  network inet6 tcp,
+  network inet udp,
+  network unix,
+
+  # Permettre : binaires système essentiels
+  /bin/**                            rix,
+  /usr/bin/**                        rix,
+  /usr/sbin/nginx                    rix,
+  /usr/lib/nginx/**                  rix,
+  /lib/**                            rix,
+  /lib64/**                          rix,
+  /usr/lib/**                        rix,
+
+  # Permettre : configs nginx
+  /etc/nginx/**                      r,
+  /etc/ssl/certs/**                  r,
+  /etc/ssl/openssl.cnf               r,
+
+  # Permettre : contenus web
+  /var/www/html/**                   r,
+  /srv/www/**                        r,
+
+  # Permettre : logs
+  /var/log/nginx/                    rw,
+  /var/log/nginx/**                  rw,
+
+  # Permettre : fichiers temporaires et PID
+  /var/run/nginx.pid                 rw,
+  /tmp/                              rw,
+  /tmp/**                            rw,
+
+  # Permettre : proc (lecture minimale)
+  /proc/*/net/                       r,
+  /proc/*/net/if_inet6               r,
+  /proc/sys/kernel/ngroups_max       r,
+  /proc/*/status                     r,
+
+  # Capabilities minimales pour nginx
+  capability net_bind_service,
+  capability setuid,
+  capability setgid,
+  capability dac_override,
+
+  # ===== DENY explicites =====
+
+  # Interdire accès aux fichiers système sensibles
+  deny /etc/shadow                   rwklx,
+  deny /etc/gshadow                  rwklx,
+  deny /root/**                      rwklx,
+  deny /home/**                      rwklx,
+
+  # Interdire montage
+  deny mount,
+  deny umount,
+
+  # Interdire accès aux devices
+  deny /dev/mem                      rwklx,
+  deny /dev/kmem                     rwklx,
+  deny /dev/port                     rwklx,
+
+  # Interdire modification des paramètres kernel
+  deny /proc/sys/**                  w,
+  deny /sys/**                       w,
+
+  # Interdire ptrace (débogage de processus)
+  deny ptrace,
+
+  # Tout le reste non mentionné est refusé implicitement
+  # (AppArmor deny-by-default pour les accès non listés)
+}

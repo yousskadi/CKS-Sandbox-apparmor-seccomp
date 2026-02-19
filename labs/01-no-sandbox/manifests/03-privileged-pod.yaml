@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: privileged-pod
+  labels:
+    lab: "01"
+    type: dangerous
+  annotations:
+    warning: "DO NOT USE IN PRODUCTION - LAB ONLY"
+spec:
+  containers:
+  - name: app
+    # Image avec outils de debug (nsenter, mount, fdisk...)
+    image: ubuntu:22.04
+    command: ["sleep", "3600"]
+    securityContext:
+      # ⚠️ privileged=true donne accès à TOUS les devices et syscalls
+      privileged: true
+    volumeMounts:
+    - name: host-proc
+      mountPath: /proc-host
+      readOnly: false
+  volumes:
+  - name: host-proc
+    hostPath:
+      path: /proc
